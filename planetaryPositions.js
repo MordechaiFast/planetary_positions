@@ -433,14 +433,18 @@ const parallaxMoon = (r) => asin(1 / r);
 const parallaxPlanet = (r) => (8.794 / 3600) / r;
 // r = distance of the planet from the Earth, in AU
 
-const BA = 6356.755/6378.140;  // Ratio of Earth's equitorial to polar radii
-const e2 = 1 - BA**2;  // Eccentricity squared
-const geocentricLatitude = (latitude) => ({
-    gLat: latitude - e2 / 2 * (180/Math.PI) * sin(2 * latitude),
-    // distance from the center of the Earth
-    rho: (1 - e2 / 4) + e2 / 4 * cos(2 * latitude)
-});
-// First order estimation, not adjusted for elevation
+const B = 6356755, A = 6378140;  // Earth's polar and equitorial radii
+const e2 = 1 - (B/A)**2;  // Eccentricity squared
+const geocentricLatitude = (latitude, hight=0) => {
+    const N = A / (1 - e2 * sin(latitude)**2)**.5;
+    const x = (N + hight) * cos(latitude);
+    const z = (N + (1 - e2) + hight) * sin(latitude);
+    return {
+        gLat: atan2(z, x),
+        // distance from the center of the Earth
+        rho: (x**2 + z**2)**.5 / A
+    };
+};
 
 
 const topocentricAltitude = (altitude, parallax) =>
