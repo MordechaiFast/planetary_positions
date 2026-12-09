@@ -186,7 +186,7 @@ star map drawn for a fixed epoch. In the latter case, correction for precession
 must be applied, which is most simply performed as a rotation along the ecliptic.
 */
 
-function heliocentric(planet, date, epoch) {
+function heliocentric(planet, date) {
     if (typeof planet !== "string") {
         return heliocentricComet(planet, date);
     }
@@ -216,11 +216,6 @@ function heliocentric(planet, date, epoch) {
     
     let longitude = atan2(y, x);
     let latitude = atan2(z, (x**2 + y**2)**.5);
-
-    if (epoch !== undefined) {
-        longitude += precessionCorrection(date, epoch);
-    }
-    
     // Correct for perturbations
     const { longCorrection, latCorrection, rCorrection }
         = perturbations(planet, date);
@@ -316,23 +311,20 @@ function perturbations(planet, date) {
     return { longCorrection, latCorrection, rCorrection };
 }
 
-function geocentric(planet, date, epoch) {
+function geocentric(planet, date) {
     let {
         x: xHeliocentric, y: yHeliocentric, z:zHeliocentric,
         long: longitude, lat: latitude, r
-    } = heliocentric(planet, date, epoch);
+    } = heliocentric(planet, date);
     
-    let x, y, z, distance;
+    let distance;
     if (planet === "Sun"  || planet === "Moon") {
-        x = xHeliocentric;
-        y = yHeliocentric;
-        z = zHeliocentric;
         distance = r;
     } else {
-        const {x: xSun, y: ySun} = heliocentric("Sun", date, epoch);
-        x = xHeliocentric + xSun;
-        y = yHeliocentric + ySun;
-        z = zHeliocentric;
+        const {x: xSun, y: ySun} = heliocentric("Sun", date);
+        const x = xHeliocentric + xSun;
+        const y = yHeliocentric + ySun;
+        const z = zHeliocentric;
         longitude = atan2(y, x);
         latitude = atan2(z, (x**2 + y**2)**.5);
         distance = (x**2 + y**2 + z**2)**.5;
@@ -340,32 +332,52 @@ function geocentric(planet, date, epoch) {
     
     return {
         r,  // Planet's heliocentric distance
-        x, y, z,  // Planet's geocentric rectangular, ecliptic coordinates
-        long: longitude,  // Geocentric
+        long: longitude,  // Geocentric ecliptic
         lat: latitude,
         R: distance,  // Planet's geocentric distance
     };
 }
 
-function position(planet, date, epoch){
-    const { x: xEcliptic, y: yEcliptic, z: zEcliptic }
-    = geocentric(planet, date, epoch);
-    const obliquity = eclipticObliquity(date);
-
+const K = 20.49552 / 3600; // Constant of aberration
+function equitorial(longitude, latitude, date, observed) {
+    let obliquity = eclipticObliquity(date);
+    if (observed) {
+        // aberration correction
+        const { e, w } = elements("Sun", date);
+        const SunLong = heliocentric("Sun", date).long;
+        longitude += K * (e * cos(w - longitude) - cos(SunLong - longitude)) / cos(latitude);
+        latitude += K * -sin(latitude * (sin(SunLong - longitude) - e * sin(w - longitude)));
+        // nutation corection
+        const MoonNode = elements("Moon", date).N
+        longitude += -17.2/3600 * sin(MoonNode);
+        obliquity += 9.2/3600 * cos(MoonNode);
+    }
+    // Ecliptic rectangular coordinates
+    const xEcliptic = cos(longitude) * cos(latitude);
+    const yEcliptic = sin(longitude) * cos(latitude);
+    const zEcliptic = sin(latitude);
     // Equatorial rectangular coordinates
     const xEquatorial = xEcliptic;
     const yEquatorial = yEcliptic * cos(obliquity) - zEcliptic * sin(obliquity);
     const zEquatorial = yEcliptic * sin(obliquity) + zEcliptic * cos(obliquity);
 
-    const distance = (xEquatorial**2 + yEquatorial**2 + zEquatorial**2)**.5;
     const rightAscension = atan2(yEquatorial, xEquatorial);
     const declination = atan2(zEquatorial, (xEquatorial**2 + yEquatorial**2)**.5);
 
     return {
-        r: distance,
         RA: norm(rightAscension),
         dec: declination
     };
+}
+
+function position(planet, date, epoch){
+    let { long: longitude, lat: latitude, R } = geocentric(planet, date);
+
+    if (epoch !== undefined) {
+        longitude += precessionCorrection(date, epoch);
+    }
+
+    return { r: R, ...equitorial(longitude, latitude, date, !epoch) };
 }
 
 function meanSun(date) {
@@ -553,7 +565,7 @@ function phase(planet, date) {
     } else {
         phaseAngle = acos((R**2 + r**2 - s**2) / (2 * R * r));
     }
-    return (1 - cos(phaseAngle)) / 2;
+    return (1 + cos(phaseAngle)) / 2;
 }
 
 const BRIGHTNESS_PARMS = {

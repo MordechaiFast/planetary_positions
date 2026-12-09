@@ -34,9 +34,10 @@ test("7.c Calendar date of JD 2436116.31", () => {
   expect(date).toBeCloseTo(days("1957-10-04T19:24:24Z"));
 })
 
-test("11.a rho sin(gLat), rho cos(glat) for 33,21,22", () => {
+test("11.a rho sin(gLat), rho cos(glat) for 33,21,22;1706", () => {
   const lat = 33+21/60+22/3600;
-  const { rho, gLat } = geocentricLatitude(lat);
+  const hight = 1706;
+  const { rho, gLat } = geocentricLatitude(lat, hight);
   expect(rho * Math.sin(radians(gLat))).toBeCloseTo(.546861);
   expect(rho * Math.cos(radians(gLat))).toBeCloseTo(.836339);
 })

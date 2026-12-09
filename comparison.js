@@ -119,13 +119,13 @@ function heliocentric(planet, date) {
     return { x, y, z, long: longitude, lat: latitude, r };
 }    
 
-function geocentric(planet, date, epoch) {
+function geocentric(planet, date) {
     let {
         x: xHeliocentric, y: yHeliocentric, z:zHeliocentric,
         long: longitude, lat: latitude, r
-    } = heliocentric(planet, date, epoch);
+    } = heliocentric(planet, date);
 
-    let x, y, z, distance;
+    let distance;
     if (planet === "Meens") {
         // Correct for nutation and aberration
         const JD = date + 2451543.5;
@@ -133,20 +133,19 @@ function geocentric(planet, date, epoch) {
         const Nm = 125.04 - 1934.136 * T;
         longitude -= 0.00569 + 0.00478 * sin(Nm)
 
-        x = r * cos(longitude) * cos(latitude);
-        y = r * sin(longitude) * cos(latitude);
-        z = r * sin(latitude);
-        distance = r;
+        const x = r * cos(longitude) * cos(latitude);
+        const y = r * sin(longitude) * cos(latitude);
+        const z = r * sin(latitude);
+        longitude = atan2(y, x);
+        latitude = atan2(z, (x**2 + y**2)**.5);
+        distance = (x**2 + y**2 + z**2)**.5;
     } else if (planet === "Sun"  || planet === "Moon") {
-        x = xHeliocentric;
-        y = yHeliocentric;
-        z = zHeliocentric;
         distance = r;
     } else {
         const {x: xSun, y: ySun} = heliocentric("Sun", date, epoch);
-        x = xHeliocentric + xSun;
-        y = yHeliocentric + ySun;
-        z = zHeliocentric;
+        const x = xHeliocentric + xSun;
+        const y = yHeliocentric + ySun;
+        const z = zHeliocentric;
         longitude = atan2(y, x);
         latitude = atan2(z, (x**2 + y**2)**.5);
         distance = (x**2 + y**2 + z**2)**.5;
@@ -154,22 +153,28 @@ function geocentric(planet, date, epoch) {
 
     return {
         r,  // Planet's heliocentric distance
-        x, y, z,  // Planet's geocentric rectangular, ecliptic coordinates
-        long: longitude,  // Geocentric
+        long: longitude,  // Geocentric ecliptic
         lat: latitude,
         R: distance,  // Planet's geocentric distance
     };
 }
+function position(planet, date, epoch){
+    let { long: longitude, lat: latitude, R } = geocentric(planet, date);
+
+    if (epoch !== undefined) {
+        longitude += precessionCorrection(date, epoch);
+    }
+
+    return { r: R, ...equitorial(longitude, latitude, date, !epoch, planet) };
+}
 
 const K = 20.49552 / 3600; // Constant of aberration
-function position(planet, date, epoch){
-    let { long: longitude, lat: latitude, r }
-        = geocentric(planet, date, epoch);
-    let obliquity;
+function equitorial(longitude, latitude, date, observed, planet) {
+    let obliquity = eclipticObliquity(date);
     if (planet == "Meens") {
         obliquity = preciseObliquity(date);
-    } else {
-        obliquity = eclipticObliquity(date);
+    } else
+    if (observed) {
         // aberration correction
         const { e, w } = elements("Sun", date);
         const SunLong = heliocentric("Sun", date).long;
@@ -181,70 +186,20 @@ function position(planet, date, epoch){
         obliquity += 9.2/3600 * cos(MoonNode);
     }
     // Ecliptic rectangular coordinates
-    const xEcliptic = r * cos(longitude) * cos(latitude);
-    const yEcliptic = r * sin(longitude) * cos(latitude);
-    const zEcliptic = r * sin(latitude);
+    const xEcliptic = cos(longitude) * cos(latitude);
+    const yEcliptic = sin(longitude) * cos(latitude);
+    const zEcliptic = sin(latitude);
     // Equatorial rectangular coordinates
     const xEquatorial = xEcliptic;
     const yEquatorial = yEcliptic * cos(obliquity) - zEcliptic * sin(obliquity);
     const zEquatorial = yEcliptic * sin(obliquity) + zEcliptic * cos(obliquity);
 
-    const distance = (xEquatorial**2 + yEquatorial**2 + zEquatorial**2)**.5;
     const rightAscension = atan2(yEquatorial, xEquatorial);
     const declination = atan2(zEquatorial, (xEquatorial**2 + yEquatorial**2)**.5);
 
     return {
-        r: distance,
         RA: norm(rightAscension),
         dec: declination
-    };
-}
-
-function meanSun(date) {
-    const { w, M } = elements("Sun", date);
-    return norm(w + M);
-    // Mean longitude position of the planet in degrees from the equinox.
-}
-
-function siderealTime(days, longitude) {
-    const midnight = Math.floor(days);
-    const fractionOfDay = days - midnight;
-    const sunMeanLongitude = meanSun(days);
-    // Greenwich Mean Sidereal Time
-    // (Right Ascension of the meridian at 0 longitude.
-    // First compute the Sidreal Time at UTC midnight
-    // if the Sun where not to move between then and now.)
-    const GMST0 = sunMeanLongitude + 180;
-    // Current Greenwich Mean Sidereal Time
-    const GMST = GMST0 + fractionOfDay * 360;
-    // Local Sidereal Time
-    const LST = GMST + longitude;  // East positive, West negative
-    return norm(LST);  // in degrees
-}
-
-function localPosition(RA, declination, date, longitude, latitude) {
-    // Local Sidereal Time
-    const LST = siderealTime(date, longitude);
-    // Hour Angle
-    let HA = normHA(LST - RA);
-
-    // Rectangular equatorial coordinates
-    const x = cos(HA) * cos(declination);
-    const y = sin(HA) * cos(declination);
-    const z = sin(declination);
-    
-    // Local zenith-centered coordinates
-    const xLocal = x * sin(latitude) - z * cos(latitude);
-    const yLocal = y;
-    const zLocal = x * cos(latitude) + z * sin(latitude);
-
-    const azimuth = atan2(yLocal, xLocal);
-    const altitude = atan2(zLocal, (xLocal**2 + yLocal**2)**.5);
-
-    return {
-        // Adjust azimuth to 0 = North, 90 = East, 180 = South, 270 = West
-        azimuth: norm(azimuth + 180),
-        altitude: altitude,
     };
 }
 
@@ -267,8 +222,7 @@ function SunPosition(days) {
     21.448 - T*(46.8150 + T*(0.00059 - T*(0.001813)))
   )/3600;
 	
-  /**Longitude of the ascending node of the moon's mean orbit on
-   * the ecliptic, measured from the mean equinox of date. */
+  /**Longitude of the ascending node of the moon */
   let omega = 125.04 - 1934.136 * T;
   omega = degToRad(omega);
 	
@@ -321,35 +275,9 @@ function SunPosition(days) {
   };
 }
 
-/************************************************************************
- * Calculate the sidereal time of a given Julian Day.
- * @param {number} JulianDay - the Julian Day to calculate for.
- * @returns {number} the mean sidereal time in degrees
- *
- * Source: "Astronomical Algorithms" by Jean Meeus, 1998, p. 87-88
- ************************************************************************/
-function siderealTimeIAU(days) {
-  /**Centuries since the J2000.0 epoch */
-  const JD = days + 2451543.5;
-  const T = (JD - 2451545) / 36525;
-  
-  let theta = 280.46061837
-            + 360.98564736629 * (JD - 2451545)
-            + 0.000387933 * T * T
-            - (T*T*T) / 38710000;
-
-  while (theta < 0)
-    theta += 360;
-  while (theta >= 360)
-    theta -= 360;
-  return theta;
-}
-
 
 function angularDifference(first, second) {
-    let difference = norm(first - second);
-    if (difference > 180)
-        difference -= 360;
+    const difference = normHA(first - second);
     return Math.abs(difference) * 3600;
 }
 
@@ -422,9 +350,9 @@ function compareSunPositions(startDays, endDays, intervalDays = 1, intervalHours
                 const firstResult = first.calculate(date);
                 const secondResult = second.calculate(date);
                 differences[pair].rightAscension.push(angularDifference(firstResult.rightAscension, secondResult.rightAscension));
-/*                 differences[pair].declination.push(Math.abs(firstResult.declination - secondResult.declination));
+                differences[pair].declination.push(Math.abs(firstResult.declination - secondResult.declination));
                 differences[pair].distance.push(Math.abs(firstResult.distance - secondResult.distance));
- */            }
+            }
 
             const summarize = field => {
                 const values = differences[pair][field];
@@ -444,52 +372,40 @@ function compareSunPositions(startDays, endDays, intervalDays = 1, intervalHours
 
             maximum[pair] = {
                 rightAscension: summarize("rightAscension").maximum,
-/*                 declination: summarize("declination").maximum,
-                distance: summarize("distance").maximum, */
-                rightAscensionAt: summarize("rightAscension").maximumAt,
-/*                 declinationAt: summarize("declination").maximumAt,
-                distanceAt: summarize("distance").maximumAt */
+                rightAscensionAt: daysToDate(summarize("rightAscension").maximumAt),
+                declination: summarize("declination").maximum,
+                declinationAt: daysToDate(summarize("declination").maximumAt),
+                distance: summarize("distance").maximum,
+                distanceAt: daysToDate(summarize("distance").maximumAt)
             };
             minimum[pair] = {
                 rightAscension: summarize("rightAscension").minimum,
-/*                 declination: summarize("declination").minimum,
-                distance: summarize("distance").minimum, */
-                rightAscensionAt: summarize("rightAscension").minimumAt,
-/*                 declinationAt: summarize("declination").minimumAt,
-                distanceAt: summarize("distance").minimumAt */
+                rightAscensionAt: daysToDate(summarize("rightAscension").minimumAt),
+                declination: summarize("declination").minimum,
+                declinationAt: daysToDate(summarize("declination").minimumAt),
+                distance: summarize("distance").minimum,
+                distanceAt: daysToDate(summarize("distance").minimumAt)
             };
             average[pair] = {
                 rightAscension: summarize("rightAscension").average,
-/*                 declination: summarize("declination").average,
-                distance: summarize("distance").average */
+                declination: summarize("declination").average,
+                distance: summarize("distance").average
             };
         }
     }
 
     return {
         sampleCount: samples.length,
-        samples,
+        startDate: daysToDate(startDays),
+        endDate: daysToDate(endDays),
         maximumDifferences: maximum,
         minimumDifferences: minimum,
         averageDifferences: average
     };
 }
 
-export {
-    days,
-    daysToDate,
-    elements,
-    heliocentric,
-    geocentric,
-    position,
-    SunPosition,
-    compareSunPositions,
-    siderealTime,
-    siderealTimeIAU,
-    localPosition
-};
-
 let date = days("1992-10-13")
-console.log(SunPosition(date))
-console.log(position("Sun", date))
-console.log(compareSunPositions(date, date+360, 0, 6))
+console.log(daysToDate(date))
+console.log("SunPosition:", SunPosition(date))
+console.log("position:", position("Sun", date))
+console.log(compareSunPositions(days("1900-01-01"), days("2099-12-31")))
